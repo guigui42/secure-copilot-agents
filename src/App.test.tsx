@@ -61,7 +61,7 @@ describe('App', () => {
       ),
     ).not.toBeNull()
     expect(
-      contextModule?.querySelector('.module__sources a[href*="cloud-agent"]'),
+      contextModule?.querySelector('.module__sources a[href*="risks-and-mitigations"]'),
     ).not.toBeNull()
 
     const mergeModule = document.querySelector('#merge-path')
@@ -78,7 +78,7 @@ describe('App', () => {
     const permissionsModule = document.querySelector('#permissions')
     expect(
       permissionsModule?.querySelector(
-        '.action-doc-link[href*="enterprise-managed-settings"]',
+        '.action-doc-link[href$="/enterprise-managed-settings"]',
       ),
     ).toBeNull()
     expect(
@@ -96,28 +96,53 @@ describe('App', () => {
     }
   })
 
-  it('filters the learning path by surface', async () => {
+  it('compares both cloud runtimes without treating All as CLI', async () => {
     const user = userEvent.setup()
     render(<App />)
 
-    await user.selectOptions(screen.getByLabelText('Copilot surface'), 'cloud')
+    const filter = screen.getByLabelText('Copilot surface')
+    const comparison = screen.getByRole('table', { name: /compare controls/i })
+    const permissionLayer = screen.getByText('Permission').closest('li')
+    expect(permissionLayer).toHaveTextContent('Varies')
+    expect(comparison.querySelector('[data-selected]')).toBeNull()
+    await user.selectOptions(filter, 'cloud')
 
     expect(
-      screen.getByRole('heading', { name: 'Secure Copilot cloud agent' }),
+      screen.getByRole('heading', { name: 'Secure Copilot in the cloud' }),
     ).toBeInTheDocument()
     expect(
-      screen.queryByRole('heading', { name: 'Set enterprise permissions' }),
-    ).not.toBeInTheDocument()
-
-    const permissionLayer = screen.getByText('Permission').closest('li')
-    expect(permissionLayer).toHaveTextContent('Coverage gap')
-    expect(screen.getByText('Coverage gap', { selector: '.path-legend span' }))
-      .toBeInTheDocument()
+      screen.getByRole('heading', { name: 'Set enterprise permissions' }),
+    ).toBeInTheDocument()
+    expect(permissionLayer).toHaveTextContent('Varies')
+    const row = screen.getByRole('row', { name: /managed deny, ask, allow/i })
+    expect(row.querySelectorAll('td')).toHaveLength(5)
+    expect(Array.from(row.querySelectorAll('[data-selected]'), (cell) => cell.textContent))
+      .toEqual(['Supported', 'Not supported'])
     expect(trackInteraction).toHaveBeenCalledWith({
       category: 'filter',
       action: 'change',
       label: 'surface:cloud',
     })
+
+    for (const [value, name] of [
+      ['cli', 'Local CLI'],
+      ['app', 'Local Copilot app'],
+      ['vscode', 'VS Code Agent Host (Copilot harness)'],
+    ]) {
+      await user.selectOptions(filter, value)
+      expect(comparison.querySelectorAll('th[data-selected]')).toHaveLength(1)
+      expect(comparison.querySelector('th[data-selected]')).toHaveTextContent(name)
+      expect(permissionLayer).toHaveTextContent('Supporting')
+      expect(document.querySelector('a[href="#cloud-agent"]')).toBeNull()
+      expect(document.querySelector('#cloud-agent')).toBeNull()
+    }
+    await user.click(screen.getByRole('button', { name: 'Credential exposure' }))
+    expect(screen.getByText('Isolation').closest('li')).toHaveTextContent('Primary')
+    await user.selectOptions(filter, 'cloud')
+    expect(screen.getByText('Isolation').closest('li')).toHaveTextContent('Varies')
+    await user.selectOptions(filter, 'all')
+    expect(comparison.querySelector('[data-selected]')).toBeNull()
+    expect(screen.getByText('Isolation').closest('li')).toHaveTextContent('Varies')
   })
 
   it('copies the public page link from the header title', async () => {
@@ -158,11 +183,21 @@ describe('App', () => {
     const user = userEvent.setup()
     render(<App />)
 
-    await user.click(screen.getByRole('button', { name: 'Privileged workflow' }))
+    await user.click(screen.getByRole('button', { name: 'Unreviewed plugin' }))
+    expect(screen.getByText('Tools').closest('li')).toHaveTextContent('Varies')
+    expect(screen.getByRole('link', { name: 'Compare environments' })).toHaveAttribute('href', '#comparison')
+    await user.click(screen.getByRole('button', { name: 'Change after approval' }))
+    expect(screen.getByText('Repository', { selector: '.pathway strong' }).closest('li'))
+      .toHaveTextContent('Primary')
+    expect(screen.queryByRole('link', { name: 'Compare environments' })).not.toBeInTheDocument()
+  })
 
-    expect(
-      screen.queryByText('Coverage gap', { selector: '.path-legend span' }),
-    ).not.toBeInTheDocument()
+  it('keeps sources for limitations when the audience hides an inline citation', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(screen.getByRole('button', { name: 'Developer' }))
+    expect(document.querySelector('#cloud-agent .module__sources a[href*="customize-the-firewall"]'))
+      .toBeInTheDocument()
   })
 
   it('tracks learning progress, code copies, and source visits', async () => {
@@ -236,7 +271,7 @@ describe('App', () => {
     await user.click(checks[1])
     await user.click(checks[2])
 
-    expect(screen.getByText('Controlled')).toBeInTheDocument()
+    expect(screen.getByText('Partial coverage')).toBeInTheDocument()
     expect(trackInteraction).not.toHaveBeenCalled()
   })
 })

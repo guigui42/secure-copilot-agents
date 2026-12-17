@@ -16,6 +16,7 @@ import {
 } from '@primer/octicons-react'
 import { AgentAccessPath } from './components/AgentAccessPath'
 import { CodeExample } from './components/CodeExample'
+import { ControlComparison } from './components/ControlComparison'
 import { MaturityAssessment } from './components/MaturityAssessment'
 import { trackInteraction } from './analytics'
 import {
@@ -283,7 +284,7 @@ function App() {
           <div className="hero__copy">
             <div className="release-note">
               <ShieldCheckIcon />
-              Verified against GitHub Docs on {verifiedDate}
+              Verified against GitHub Docs and Changelog on {verifiedDate}
             </div>
             <h1>Secure GitHub Copilot agents without blocking useful work.</h1>
             <p className="hero__lede">
@@ -343,7 +344,7 @@ function App() {
           </div>
           <div>
             <strong>Runtime boundary</strong>
-            <span>Sandbox or ephemeral runner</span>
+            <span>Local or cloud sandbox, or isolated runner</span>
           </div>
           <div>
             <strong>Change boundary</strong>
@@ -368,6 +369,8 @@ function App() {
           }}
         />
 
+        <ControlComparison surface={surface} sourceMap={sourceMap} />
+
         <div className="learning-layout" id="learning-path">
           <aside className="learning-nav" aria-label="Learning path">
             <div className="progress-summary">
@@ -387,7 +390,7 @@ function App() {
               </div>
             </div>
             <ol>
-              {modules.map((module) => (
+              {visibleModules.map((module) => (
                 <li key={module.id}>
                   <a
                     href={`#${module.id}`}
@@ -426,12 +429,14 @@ function App() {
                 ]),
               )
               const actionSourceIds = new Set(
-                [...module.adminActions, ...module.developerActions]
+                [
+                  ...(audience === 'developer' ? [] : module.adminActions),
+                  ...(audience === 'admin' ? [] : module.developerActions),
+                ]
                   .map((action) => action.sourceId)
                   .filter(
                     (sourceId): sourceId is string =>
-                      Boolean(sourceId) &&
-                      !repeatedActionSourceIds.has(sourceId as string),
+                      sourceId !== undefined && !repeatedActionSourceIds.has(sourceId),
                   ),
               )
               const footerSourceIds = module.sourceIds.filter(
@@ -585,8 +590,8 @@ function App() {
             <article>
               <strong>Hooks are not a universal API proxy.</strong>
               <p>
-                Hooks inspect Copilot tool requests. They do not see every
-                network call made inside arbitrary code, and hook timeouts fail open.
+                Hooks inspect tool requests, not every network call inside a
+                command. A timeout returns the request to normal permission checks.
               </p>
             </article>
             <article>
