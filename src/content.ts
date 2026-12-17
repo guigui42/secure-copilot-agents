@@ -58,7 +58,6 @@ export interface SecurityLayer {
   label: string
   shortLabel: string
   description: string
-  surfaces: Exclude<Surface, 'all'>[]
 }
 
 export interface RiskScenario {
@@ -67,17 +66,134 @@ export interface RiskScenario {
   description: string
   primary: LayerId[]
   supporting: LayerId[]
-  gaps: Partial<Record<Exclude<Surface, 'all'>, LayerId[]>>
+  compare?: Partial<Record<LayerId, keyof typeof controlCoverage>>
 }
 
-export const verifiedDate = '2026-09-10'
+export const verifiedDate = '2026-12-17'
 
 export const surfaceLabels: Record<Surface, string> = {
   all: 'All surfaces',
   cli: 'Copilot CLI',
   app: 'Copilot app',
   vscode: 'VS Code Agent Host',
-  cloud: 'Cloud agent',
+  cloud: 'Copilot in the cloud',
+}
+
+export const environments = [
+  { id: 'cli', surface: 'cli', label: 'Local CLI' },
+  { id: 'app', surface: 'app', label: 'Local Copilot app' },
+  { id: 'vscode', surface: 'vscode', label: 'VS Code Agent Host (Copilot harness)' },
+  { id: 'sandbox', surface: 'cloud', label: 'Cloud sandbox' },
+  { id: 'actions', surface: 'cloud', label: 'Cloud on GitHub Actions' },
+] as const
+
+type Environment = (typeof environments)[number]['id']
+
+interface ControlCell {
+  kind: 'supported' | 'unsupported' | 'limited' | 'undocumented' | 'inapplicable'
+    | 'local-sandbox' | 'cloud-sandbox' | 'runner' | 'secrets-only' | 'secrets-and-variables'
+  label: string
+}
+
+interface ControlRow {
+  label: string
+  sourceId: string
+  cells: Record<Environment, ControlCell>
+}
+
+const supported: ControlCell = { kind: 'supported', label: 'Supported' }
+const unsupported: ControlCell = { kind: 'unsupported', label: 'Not supported' }
+const inapplicable: ControlCell = { kind: 'inapplicable', label: 'Not applicable' }
+const localSandbox: ControlCell = { kind: 'local-sandbox', label: 'Local sandbox' }
+const localClients = { cli: supported, app: supported, vscode: supported }
+const localOnly = { ...localClients, sandbox: unsupported, actions: unsupported }
+
+export const controlCoverage = {
+  permissions: {
+    label: 'Managed deny, ask, allow',
+    sourceId: 'managed-settings',
+    cells: { ...localClients, sandbox: supported, actions: unsupported },
+  },
+  isolation: {
+    label: 'Execution isolation',
+    sourceId: 'cloud-guardrails',
+    cells: {
+      cli: localSandbox, app: localSandbox, vscode: localSandbox,
+      sandbox: { kind: 'cloud-sandbox', label: 'Cloud sandbox' },
+      actions: { kind: 'runner', label: 'Runner isolation' },
+    },
+  },
+  sandbox: {
+    label: 'Managed local sandbox',
+    sourceId: 'managed-settings',
+    cells: {
+      cli: { kind: 'supported', label: 'CLI 1.0.93+' },
+      app: { kind: 'supported', label: 'App 1.1.26+' },
+      vscode: { kind: 'supported', label: 'VS Code 1.141.0+' },
+      sandbox: inapplicable, actions: inapplicable,
+    },
+  },
+  context: {
+    label: 'Content exclusion',
+    sourceId: 'content-exclusion',
+    cells: {
+      ...localClients, sandbox: supported,
+      actions: { kind: 'undocumented', label: 'Not documented separately' },
+    },
+  },
+  mcp: {
+    label: 'Managed MCP lists',
+    sourceId: 'managed-settings',
+    cells: {
+      ...localClients, sandbox: { kind: 'limited', label: 'User and repo settings only' },
+      actions: unsupported,
+    },
+  },
+  plugins: {
+    label: 'Managed plugin marketplaces',
+    sourceId: 'managed-settings',
+    cells: { ...localClients, sandbox: unsupported, actions: supported },
+  },
+  browser: {
+    label: 'Browser use setting (preview)',
+    sourceId: 'managed-settings',
+    cells: localOnly,
+  },
+  computer: {
+    label: 'Local computer use setting (preview)',
+    sourceId: 'managed-settings',
+    cells: { ...localOnly, vscode: unsupported },
+  },
+  telemetry: {
+    label: 'Managed OpenTelemetry',
+    sourceId: 'managed-settings',
+    cells: localOnly,
+  },
+  secrets: {
+    label: 'Agents configuration',
+    sourceId: 'cloud-secrets',
+    cells: {
+      cli: inapplicable, app: inapplicable, vscode: inapplicable,
+      sandbox: { kind: 'secrets-only', label: 'Secrets only' },
+      actions: { kind: 'secrets-and-variables', label: 'Secrets and variables' },
+    },
+  },
+} satisfies Record<string, ControlRow>
+
+export function getLayerStatus(scenario: RiskScenario, layer: LayerId, selected: Environment[]) {
+  const control = scenario.compare?.[layer]
+  if (control) {
+    const { cells } = controlCoverage[control]
+    const kinds = new Set(selected.map((id) => cells[id].kind))
+    if (kinds.size > 1) return 'varies'
+    const [kind] = kinds
+    if (kind === 'unsupported' || kind === 'inapplicable' || kind === 'undocumented' || kind === 'limited') {
+      return kind
+    }
+  }
+  if (scenario.primary.includes(layer)) return 'primary'
+  if (scenario.supporting.includes(layer)) return 'supporting'
+  return 'baseline'
 }
 
 export const strengthLabels: Record<Strength, string> = {
@@ -97,26 +213,38 @@ export const sources: Source[] = [
   },
   {
     id: 'configure-managed',
-    title: 'Configuring enterprise-managed settings',
-    url: 'https://docs.github.com/en/enterprise-cloud@latest/copilot/how-tos/administer-copilot/manage-for-enterprise/manage-agents/configure-enterprise-managed-settings',
+    title: 'Getting started with enterprise-managed settings',
+    url: 'https://docs.github.com/en/enterprise-cloud@latest/copilot/how-tos/administer-copilot/manage-for-enterprise/use-managed-settings/get-started',
     category: 'GitHub Docs',
   },
   {
     id: 'managed-permissions-ga',
     title: 'Enterprise managed permissions for Copilot agent operations',
-    url: 'https://github.blog/changelog/2026-09-09-enterprise-managed-permissions-for-github-copilot-agent-operations/',
+    url: 'https://blog.github.com/changelog/2026-09-09-enterprise-managed-permissions-for-github-copilot-agent-operations/',
+    category: 'GitHub Changelog',
+  },
+  {
+    id: 'vscode-harness',
+    title: 'VS Code retires the Local harness in February 2027',
+    url: 'https://blog.github.com/changelog/2026-11-16-vs-code-retires-the-local-harness-in-february-2027/',
     category: 'GitHub Changelog',
   },
   {
     id: 'sandbox-concepts',
-    title: 'About cloud and local sandboxes for GitHub Copilot',
-    url: 'https://docs.github.com/en/enterprise-cloud@latest/copilot/concepts/about-cloud-and-local-sandboxes',
+    title: 'About local sandboxing for GitHub Copilot',
+    url: 'https://docs.github.com/en/enterprise-cloud@latest/copilot/concepts/security-governance-and-network-settings/about-cloud-and-local-sandboxes',
     category: 'GitHub Docs',
   },
   {
     id: 'content-exclusion',
     title: 'Content exclusion for GitHub Copilot',
-    url: 'https://docs.github.com/en/enterprise-cloud@latest/copilot/concepts/context/content-exclusion',
+    url: 'https://docs.github.com/en/enterprise-cloud@latest/copilot/concepts/security-governance-and-network-settings/content-exclusion',
+    category: 'GitHub Docs',
+  },
+  {
+    id: 'sandbox-usage',
+    title: 'Using local sandboxing',
+    url: 'https://docs.github.com/en/enterprise-cloud@latest/copilot/how-tos/cloud-and-local-sandboxes/using-local-sandboxing',
     category: 'GitHub Docs',
   },
   {
@@ -133,25 +261,31 @@ export const sources: Source[] = [
   },
   {
     id: 'cloud-guardrails',
-    title: 'Building guardrails for GitHub Copilot cloud agent',
+    title: 'Building a secure cloud environment for agents in your enterprise',
     url: 'https://docs.github.com/en/enterprise-cloud@latest/copilot/tutorials/cloud-agent/build-guardrails',
     category: 'GitHub Docs',
   },
   {
     id: 'cloud-risks',
     title: 'Risks and mitigations for GitHub Copilot cloud agent',
-    url: 'https://docs.github.com/en/enterprise-cloud@latest/copilot/concepts/agents/cloud-agent/risks-and-mitigations',
+    url: 'https://docs.github.com/en/enterprise-cloud@latest/copilot/concepts/security-governance-and-network-settings/risks-and-mitigations',
     category: 'GitHub Docs',
   },
   {
-    id: 'cloud-resources',
-    title: 'Giving Copilot cloud agent access to organization resources',
-    url: 'https://docs.github.com/en/enterprise-cloud@latest/copilot/tutorials/cloud-agent/give-access-to-resources',
+    id: 'cloud-secrets',
+    title: 'Configure secrets and variables for Copilot cloud agent',
+    url: 'https://docs.github.com/en/enterprise-cloud@latest/copilot/how-tos/copilot-on-github/customize-copilot/customize-cloud-agent/configure-secrets-and-variables',
+    category: 'GitHub Docs',
+  },
+  {
+    id: 'cloud-setup',
+    title: 'Configure the development environment for agents on GitHub Actions',
+    url: 'https://docs.github.com/en/enterprise-cloud@latest/copilot/how-tos/copilot-on-github/customize-copilot/customize-cloud-agent/customize-the-agent-environment',
     category: 'GitHub Docs',
   },
   {
     id: 'cloud-firewall',
-    title: 'Customizing the firewall for GitHub Copilot cloud agent',
+    title: 'Customizing or disabling the firewall for GitHub Copilot',
     url: 'https://docs.github.com/en/enterprise-cloud@latest/copilot/how-tos/copilot-on-github/customize-copilot/customize-the-firewall',
     category: 'GitHub Docs',
   },
@@ -239,6 +373,156 @@ export const sources: Source[] = [
     url: 'https://docs.github.com/en/enterprise-cloud@latest/pull-requests/how-tos/review-pull-requests/reviewing-proposed-changes-in-a-pull-request',
     category: 'GitHub Docs',
   },
+  {
+    id: 'automations',
+    title: 'Copilot automations',
+    url: 'https://docs.github.com/en/enterprise-cloud@latest/copilot/concepts/agent-capabilities/agent-powered-workflows-and-operations/about-automations',
+    category: 'GitHub Docs',
+  },
+  {
+    id: 'agent-merge',
+    title: 'Getting pull requests ready to merge with Agent Merge',
+    url: 'https://docs.github.com/en/enterprise-cloud@latest/copilot/how-tos/copilot-on-github/use-copilot-agents/watch-and-fix-pull-requests',
+    category: 'GitHub Docs',
+  },
+  {
+    id: 'agent-merge-policies',
+    title: 'Agent Merge in the cloud adds review fixes and easier rollout',
+    url: 'https://blog.github.com/changelog/2026-12-15-agent-merge-in-the-cloud-adds-review-fixes-and-easier-rollout-at-scale/',
+    category: 'GitHub Changelog',
+  },
+  {
+    id: 'rulesets',
+    title: 'Available rules for rulesets',
+    url: 'https://docs.github.com/en/enterprise-cloud@latest/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets',
+    category: 'GitHub Docs',
+  },
+  {
+    id: 'feature-default',
+    title: 'Global default for Copilot features',
+    url: 'https://blog.github.com/changelog/2026-10-22-global-default-for-copilot-features-generally-available/',
+    category: 'GitHub Changelog',
+  },
+  {
+    id: 'sdk-auth',
+    title: 'Server-to-server authentication for the Copilot SDK',
+    url: 'https://blog.github.com/changelog/2026-12-03-github-copilot-server-to-server-authentication-is-now-generally-available/',
+    category: 'GitHub Changelog',
+  },
+  {
+    id: 'sandbox-ga',
+    title: 'Local sandboxing generally available',
+    url: 'https://blog.github.com/changelog/2026-10-07-local-sandboxing-for-github-copilot-now-generally-available/',
+    category: 'GitHub Changelog',
+  },
+  {
+    id: 'refresh',
+    title: 'Enterprise managed settings enforcement updates',
+    url: 'https://blog.github.com/changelog/2026-10-13-enterprise-managed-settings-enforcement-updates/',
+    category: 'GitHub Changelog',
+  },
+  {
+    id: 'assisted',
+    title: 'Assisted permissions generally available',
+    url: 'https://blog.github.com/changelog/2026-10-26-github-copilot-assisted-permissions-generally-available/',
+    category: 'GitHub Changelog',
+  },
+  {
+    id: 'plugin-controls',
+    title: 'Repository plugin defaults and enterprise controls',
+    url: 'https://blog.github.com/changelog/2026-10-28-repository-plugin-defaults-and-enterprise-plugin-controls-generally-available/',
+    category: 'GitHub Changelog',
+  },
+  {
+    id: 'plugin-only',
+    title: 'Control where Copilot customizations come from',
+    url: 'https://blog.github.com/changelog/2026-11-16-control-where-github-copilot-customizations-come-from/',
+    category: 'GitHub Changelog',
+  },
+  {
+    id: 'mcp-apps',
+    title: 'MCP Apps in the GitHub Copilot app',
+    url: 'https://blog.github.com/changelog/2026-12-16-mcp-apps-in-ghcp-app-public-preview/',
+    category: 'GitHub Changelog',
+  },
+  {
+    id: 'browser',
+    title: 'Browser use in GitHub Copilot',
+    url: 'https://blog.github.com/changelog/2026-11-17-let-github-copilot-interact-with-your-browser/',
+    category: 'GitHub Changelog',
+  },
+  {
+    id: 'local-desktop',
+    title: 'Desktop access and saved approvals in Copilot CLI',
+    url: 'https://docs.github.com/en/enterprise-cloud@latest/copilot/how-tos/copilot-cli/use-copilot-cli/computer-use',
+    category: 'GitHub Docs',
+  },
+  {
+    id: 'automation-sharing',
+    title: 'Sharing automations, artifact tools and branch switching',
+    url: 'https://blog.github.com/changelog/2026-12-15-copilot-automations-easier-sharing-and-new-tools/',
+    category: 'GitHub Changelog',
+  },
+  {
+    id: 'automation-feedback',
+    title: 'Reviewing Copilot Automation improvement proposals',
+    url: 'https://blog.github.com/changelog/2026-10-28-copilot-automations-now-learn-from-outcomes-and-self-improve/',
+    category: 'GitHub Changelog',
+  },
+  {
+    id: 'cloud-access',
+    title: 'Files, terminals, port forwarding and Tailscale in cloud sandboxes',
+    url: 'https://blog.github.com/changelog/2026-12-15-new-ways-to-build-and-test-with-copilot-in-the-cloud/',
+    category: 'GitHub Changelog',
+  },
+  {
+    id: 'cloud-desktop',
+    title: 'Computer use in cloud sessions',
+    url: 'https://blog.github.com/changelog/2026-12-15-github-copilot-computer-use-available-on-linux-and-in-the-cloud-select-an-option/',
+    category: 'GitHub Changelog',
+  },
+  {
+    id: 'approvals',
+    title: 'Copilot code review approvals',
+    url: 'https://blog.github.com/changelog/2026-10-28-copilot-code-review-merge-with-confidence-with-max-and-approvals/',
+    category: 'GitHub Changelog',
+  },
+  {
+    id: 'review-scans',
+    title: 'Copilot code review effort and security scans generally available',
+    url: 'https://blog.github.com/changelog/2026-12-15-copilot-code-review-max-adaptive-security-scans-and-holiday-discount/',
+    category: 'GitHub Changelog',
+  },
+  {
+    id: 'on-demand-preview',
+    title: 'Secret scanning on demand for developers and agents',
+    url: 'https://blog.github.com/changelog/2026-11-17-secret-scanning-on-demand-for-developers-and-agents/',
+    category: 'GitHub Changelog',
+  },
+  {
+    id: 'on-demand',
+    title: 'On-demand secret scanning expands to VS Code Chat',
+    url: 'https://blog.github.com/changelog/2026-12-15-on-demand-secret-scanning-expands-to-vs-code-chat/',
+    category: 'GitHub Changelog',
+  },
+  {
+    id: 'agentic-workflows',
+    title: 'GitHub Agentic Workflows generally available',
+    url: 'https://blog.github.com/changelog/2026-10-28-github-agentic-workflows-generally-available/',
+    category: 'GitHub Changelog',
+  },
+  {
+    id: 'execution-protections',
+    title: 'GitHub Actions workflow execution protections',
+    url: 'https://blog.github.com/changelog/2026-09-17-workflow-execution-protections-in-github-actions-generally-available/',
+    category: 'GitHub Changelog',
+  },
+  {
+    id: 'workflow-locks',
+    title: 'GitHub Actions workflow dependency lockfiles',
+    url: 'https://blog.github.com/changelog/2026-10-28-github-actions-workflow-lockfiles-are-generally-available/',
+    category: 'GitHub Changelog',
+  },
 ]
 
 export const securityLayers: SecurityLayer[] = [
@@ -247,56 +531,48 @@ export const securityLayers: SecurityLayer[] = [
     label: 'Deployment scope',
     shortLabel: 'Scope',
     description: 'Limit agent use to approved users, organizations, and repositories.',
-    surfaces: ['cli', 'app', 'vscode', 'cloud'],
   },
   {
     id: 'identity',
     label: 'Dedicated identity',
     shortLabel: 'Identity',
     description: 'Use short-lived credentials with only the required repositories and permissions.',
-    surfaces: ['cli', 'app', 'vscode', 'cloud'],
   },
   {
     id: 'context',
     label: 'Context boundary',
     shortLabel: 'Context',
-    description: 'Exclude sensitive files and treat external context as untrusted input.',
-    surfaces: ['cli', 'app', 'vscode'],
+    description: 'Limit sensitive context and treat external content as untrusted input.',
   },
   {
     id: 'permission',
     label: 'Managed permission',
     shortLabel: 'Permission',
     description: 'Centrally deny, ask, or allow agent operations on supported clients.',
-    surfaces: ['cli', 'app', 'vscode'],
   },
   {
     id: 'isolation',
     label: 'Execution isolation',
     shortLabel: 'Isolation',
     description: 'Restrict filesystem, network, credentials, and runtime persistence.',
-    surfaces: ['cli', 'app', 'cloud'],
   },
   {
     id: 'tool-policy',
     label: 'Tool policy',
     shortLabel: 'Tools',
     description: 'Constrain MCP, plugins, hooks, and privileged tool payloads.',
-    surfaces: ['cli', 'app', 'vscode', 'cloud'],
   },
   {
     id: 'repository',
     label: 'Repository gate',
     shortLabel: 'Repository',
     description: 'Require review, rulesets, validation, and protected configuration.',
-    surfaces: ['cli', 'app', 'vscode', 'cloud'],
   },
   {
     id: 'observability',
     label: 'Audit and response',
     shortLabel: 'Observe',
     description: 'Correlate sessions, policy changes, tool use, and repository activity.',
-    surfaces: ['cli', 'app', 'vscode', 'cloud'],
   },
 ]
 
@@ -308,9 +584,7 @@ export const riskScenarios: RiskScenario[] = [
       'The agent attempts to create or modify a repository outside the approved enterprise scope.',
     primary: ['identity', 'scope', 'repository'],
     supporting: ['permission', 'tool-policy', 'observability'],
-    gaps: {
-      cloud: ['permission'],
-    },
+    compare: { permission: 'permissions' },
   },
   {
     id: 'credential-theft',
@@ -319,9 +593,7 @@ export const riskScenarios: RiskScenario[] = [
       'A tool or generated command tries to read the developer keychain, SSH keys, gh profile, or registry tokens.',
     primary: ['identity', 'isolation'],
     supporting: ['permission', 'tool-policy', 'observability'],
-    gaps: {
-      vscode: ['isolation'],
-    },
+    compare: { isolation: 'isolation', permission: 'permissions' },
   },
   {
     id: 'untrusted-mcp',
@@ -330,9 +602,7 @@ export const riskScenarios: RiskScenario[] = [
       'A repository or user configuration introduces an unreviewed MCP server with broad tools or data access.',
     primary: ['tool-policy', 'repository'],
     supporting: ['scope', 'identity', 'observability'],
-    gaps: {
-      cloud: ['permission'],
-    },
+    compare: { 'tool-policy': 'mcp' },
   },
   {
     id: 'network-exfiltration',
@@ -341,10 +611,7 @@ export const riskScenarios: RiskScenario[] = [
       'A command attempts to send source code, prompts, or secrets to an unapproved network destination.',
     primary: ['isolation', 'identity'],
     supporting: ['permission', 'tool-policy', 'observability'],
-    gaps: {
-      cloud: ['tool-policy'],
-      vscode: ['isolation'],
-    },
+    compare: { isolation: 'isolation', permission: 'permissions', 'tool-policy': 'mcp' },
   },
   {
     id: 'workflow-escalation',
@@ -353,7 +620,6 @@ export const riskScenarios: RiskScenario[] = [
       'Agent-authored workflow changes could run with secrets or broader permissions before human review.',
     primary: ['repository', 'scope'],
     supporting: ['tool-policy', 'observability'],
-    gaps: {},
   },
   {
     id: 'prompt-injection',
@@ -362,15 +628,36 @@ export const riskScenarios: RiskScenario[] = [
       'An issue, pull request comment, MCP response, or fetched page contains instructions designed to redirect the agent or expose data.',
     primary: ['scope', 'tool-policy', 'repository'],
     supporting: ['context', 'identity', 'isolation', 'observability'],
-    gaps: {
-      vscode: ['context'],
-    },
+    compare: { context: 'context', 'tool-policy': 'mcp' },
+  },
+  {
+    id: 'plugin-source',
+    label: 'Unreviewed plugin',
+    description:
+      'A trusted repository adds a default plugin. Check its marketplace, tools and hooks before accepting the change. A plugin-only policy does not approve its source.',
+    primary: ['tool-policy', 'repository'],
+    supporting: ['scope', 'isolation', 'observability'],
+    compare: { 'tool-policy': 'plugins' },
+  },
+  {
+    id: 'post-review-update',
+    label: 'Change after approval',
+    description:
+      'A pull request policy enables Agent Merge in the cloud. After approval, it pushes a fix for a code scanning alert. Review the new diff and confirm required approvals and CI results still apply to the latest commit.',
+    primary: ['repository'],
+    supporting: ['scope', 'identity', 'observability'],
   },
 ]
 
 export const managedSettings = String.raw`{
+  "forceRemoteSettingsRefresh": true,
+  "features": {
+    "computerUse": false,
+    "browserUse": false
+  },
   "permissions": {
     "disableBypassPermissionsMode": "disable",
+    "disableAssistedPermissionsMode": true,
     "deny": [
       "Read(~/.ssh/**)",
       "Read(~/.aws/**)",
@@ -385,9 +672,7 @@ export const managedSettings = String.raw`{
     ],
     "allow": [
       "Read(/src/**)",
-      "Edit(/src/**)",
-      "Shell(bun test *)",
-      "Shell(bun run build *)"
+      "Edit(/src/**)"
     ]
   },
   "allowedMcpServers": [
@@ -407,8 +692,10 @@ export const managedSettings = String.raw`{
     "addCurrentWorkingDirectory": false,
     "sandboxMcpServers": true,
     "sandboxLspServers": true,
-    "gitAuth": false,
-    "ghAuth": false,
+    "auth": {
+      "git": false,
+      "gh": false
+    },
     "allowDevToolAccess": false,
     "userPolicy": {
       "filesystem": {
@@ -433,6 +720,9 @@ export const managedSettings = String.raw`{
     "enabled": true,
     "endpoint": "https://otel-collector.example",
     "protocol": "http/protobuf",
+    "capture": {
+      "identity": false
+    },
     "captureContent": false,
     "lockCaptureContent": true,
     "serviceName": "copilot"
@@ -442,18 +732,18 @@ export const managedSettings = String.raw`{
 export const isolatedCli = String.raw`#!/usr/bin/env bash
 set -euo pipefail
 
-export GH_CONFIG_DIR="$(mktemp -d)"
+GH_CONFIG_DIR="$(mktemp -d)"
+export GH_CONFIG_DIR
 trap 'rm -rf "$GH_CONFIG_DIR"' EXIT
 
-# Obtain this short-lived value from your approved token broker.
-export GH_TOKEN="$COPILOT_GITHUB_APP_TOKEN"
-
-# Avoid the developer's global Git configuration and SSH credentials.
+# Skip system and global Git config and unset common GitHub token variables.
 export GIT_CONFIG_NOSYSTEM=1
 export GIT_CONFIG_GLOBAL=/dev/null
-unset GITHUB_TOKEN SSH_AUTH_SOCK
+unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN SSH_AUTH_SOCK
 
-copilot --experimental --sandbox`
+# This launcher assumes managed policy enforces sandboxing. It does not enable it.
+# In Copilot, run /sandbox status before giving it a task. Stop if inactive.
+copilot`
 
 export const policyHookConfig = String.raw`{
   "version": 1,
@@ -515,9 +805,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
       - name: Install locked dependencies
         run: bun install --frozen-lockfile`
 
@@ -534,10 +825,18 @@ export const modules: Module[] = [
     adminActions: [
       {
         text: 'Enable agentic features only for approved organizations, repositories, and pilot groups.',
-        sourceId: 'governing-agents',
+        sourceId: 'cloud-guardrails',
       },
       {
-        text: 'Classify repositories by sensitivity and use custom properties to target policies and rulesets.',
+        text: 'On Copilot Business and Enterprise, review the default policy for new features. Eligible unconfigured GA features inherit it. Set explicit policies for sensitive capabilities.',
+        sourceId: 'feature-default',
+      },
+      {
+        text: 'For sessions hosted on managed devices, use remoteControl to disable remote access or require SSO for specified organizations. This does not govern sessions hosted elsewhere.',
+        sourceId: 'managed-settings',
+      },
+      {
+        text: 'Classify repositories by sensitivity and use custom properties to target rulesets.',
         sourceId: 'repo-custom-properties',
       },
       {
@@ -553,7 +852,7 @@ export const modules: Module[] = [
         sourceId: 'gh-auth-status',
       },
       {
-        text: 'Confirm the selected billing entity before starting the agent.',
+        text: 'Check which organization provides your Copilot access and which policies apply.',
       },
       {
         text: 'Use disposable repositories for new agents, MCP servers, hooks, and automation experiments.',
@@ -561,13 +860,15 @@ export const modules: Module[] = [
     ],
     validation: [
       'Confirm an unapproved repository cannot start the cloud agent.',
-      'Confirm pilot users can identify which policy source governs their client.',
+      'Compare an explicit policy with an unconfigured feature for a pilot user. Check the effective setting on each client.',
     ],
     limitations: [
       'Scope policy does not reduce the permissions of credentials already exposed to a local process.',
     ],
     sourceIds: [
       'cloud-guardrails',
+      'feature-default',
+      'managed-settings',
       'governing-agents',
       'repo-custom-properties',
       'gh-auth-status',
@@ -580,11 +881,11 @@ export const modules: Module[] = [
     summary: 'Reduce what Copilot can use as context and treat external content as untrusted data.',
     risk:
       'Sensitive files can enter prompts or responses, while malicious issues, pull request text, MCP output, and web content can try to redirect an agent.',
-    surfaces: ['cli', 'app', 'vscode'],
+    surfaces: ['cli', 'app', 'vscode', 'cloud'],
     strengths: ['conditional', 'guidance'],
     adminActions: [
       {
-        text: 'Configure content exclusions for files and paths that should not be available to Copilot.',
+        text: 'On Business or Enterprise, configure content exclusion for sensitive paths. GitHub lists CLI, the app, VS Code chat and agents, cloud sandboxes and Copilot code review as supported.',
         sourceId: 'content-exclusion',
       },
       {
@@ -611,12 +912,11 @@ export const modules: Module[] = [
       },
     ],
     validation: [
-      'Confirm excluded files do not inform Copilot app or Copilot CLI responses.',
-      'Confirm affected files are excluded from Copilot code review where supported.',
-      'Test IDE agent workflows separately because exclusions do not currently apply in Edit and Agent modes.',
+      'Use a harmless test file to check that Copilot tools respect an exclusion in each supported client and that code review skips the file.',
+      'Verify filesystem permissions separately for commands, third-party tools and cloud jobs.',
     ],
     limitations: [
-      'Content exclusion is not supported in Edit and Agent modes of Copilot Chat in VS Code and other editors.',
+      'Copilot checks identifiable paths, but indirect reads and third-party MCP access are not reliably covered. The support table does not document Actions-based sessions separately.',
       'IDEs can still provide indirect semantic information such as type data, hover definitions, and build configuration.',
       'Exclusions do not apply to symbolic links or repositories on remote filesystems.',
       'Content exclusion reduces context exposure. It does not neutralize prompt injection or replace scoped tools and credentials.',
@@ -626,16 +926,20 @@ export const modules: Module[] = [
   {
     id: 'identity',
     step: 3,
-    title: 'Use a dedicated identity',
-    summary: 'Make the credential match the exact repositories and operations the agent needs.',
+    title: 'Scope the identity',
+    summary: 'Separate Copilot sign-in from the credentials its tools can use.',
     risk:
       'A developer credential can let an agent act across personal repositories, unrelated organizations, packages, or infrastructure.',
     surfaces: ['cli', 'app', 'vscode', 'cloud'],
     strengths: ['hard-boundary'],
     adminActions: [
       {
-        text: 'Prefer GitHub App installation tokens for repeated access and install the App only on selected repositories.',
+        text: 'For automation that calls the GitHub API, prefer a GitHub App installation limited to the required repositories and permissions.',
         sourceId: 'app-auth',
+      },
+      {
+        text: 'For services built with the Copilot SDK, server-to-server authentication is GA. App installation tokens let services request Copilot on behalf of the organization under its model and budget policies.',
+        sourceId: 'sdk-auth',
       },
       {
         text: 'If an App is impractical, require approval for fine-grained PATs and restrict classic PAT access.',
@@ -652,7 +956,7 @@ export const modules: Module[] = [
         sourceId: 'gh-env',
       },
       {
-        text: 'Verify the active GitHub CLI account and token before allowing write operations.',
+        text: 'If the task needs authenticated GitHub CLI access, verify the active account and host before allowing writes. Do not print the token.',
         sourceId: 'gh-auth-status',
       },
       {
@@ -660,31 +964,32 @@ export const modules: Module[] = [
       },
     ],
     validation: [
-      'Run gh auth status and confirm the dedicated GH_TOKEN is the active credential for the target host.',
+      'For an authenticated gh workflow, run gh auth status --active for the target host. This does not verify the Copilot session identity.',
       'Confirm the sandbox cannot reach the OS keychain or the developer credential helper.',
-      'Confirm the token cannot access an unselected repository or create a personal repository.',
-      'Revoke the installation or token and confirm access stops immediately or at token expiry.',
+      'Check the installation repository list and permissions against the task, including revocation and expiry expectations.',
     ],
     limitations: [
       'A token is still usable by any process that can read it. Combine token scope with runtime isolation.',
       'GH_CONFIG_DIR isolates configuration files, not the operating-system keychain by itself.',
-      'Fine-grained PATs remain tied to a person and have feature limitations compared with GitHub Apps.',
+      'Fine-grained PATs remain tied to a person. Approval requirements do not prevent access to public resources.',
     ],
     sourceIds: [
       'programmatic-access',
       'app-auth',
+      'sdk-auth',
       'pat-policy',
       'gh-env',
       'gh-auth-status',
+      'sandbox-usage',
     ],
     examples: [
       {
         id: 'isolated-cli-state',
-        title: 'Launch Copilot CLI with isolated GitHub state',
+        title: 'Reduce inherited CLI state on a managed host',
         language: 'bash',
         code: isolatedCli,
         note:
-          'GH_TOKEN takes precedence over stored gh credentials. GH_CONFIG_DIR does not isolate the OS keychain, so the sandbox must also block keychain and credential-helper access.',
+          'Use an approved Copilot sign-in on a managed host. This script does not create a new identity or clear every credential. Use /sandbox policy to inspect effective access.',
       },
     ],
   },
@@ -695,23 +1000,35 @@ export const modules: Module[] = [
     summary: 'Use centrally managed deny, ask, and allow rules on supported clients.',
     risk:
       'Local auto-approval, saved approvals, or allow-all modes can turn an interactive agent into an unrestricted process.',
-    surfaces: ['cli', 'app', 'vscode'],
-    strengths: ['hard-boundary', 'approval-gate'],
+    surfaces: ['cli', 'app', 'vscode', 'cloud'],
+    strengths: ['conditional', 'approval-gate'],
     adminActions: [
       {
-        text: 'Use deny for operations that must never run, ask for high-risk writes, and allow only repeatable low-risk work.',
-        sourceId: 'configure-managed',
-      },
-      {
-        text: 'Set disableBypassPermissionsMode to disable so users cannot enable allow-all or YOLO modes.',
+        text: 'On supported operations, deny takes priority over ask, then allow. Require a fresh human decision for high-risk writes. Keep automatic approvals narrow.',
         sourceId: 'managed-settings',
       },
       {
-        text: 'Use server-managed settings for review history and broad client coverage. Add device policy for controls that must survive account switching or a server outage.',
+        text: 'Disable allow-all with permissions.disableBypassPermissionsMode set to "disable". Separately set permissions.disableAssistedPermissionsMode to true if model-based approvals are not acceptable.',
+        sourceId: 'managed-settings',
+      },
+      {
+        text: 'Review any vscode.temporaryDefaultToLocalHarness exception. The deprecated VS Code Local harness cannot enforce managed runtime permissions or sandbox restrictions. GitHub plans to remove both the harness and the exception in February 2027.',
+        sourceId: 'vscode-harness',
+      },
+      {
+        text: 'Review server-managed settings and team overrides in version control. Use device policy for restrictions that must follow the machine.',
         sourceId: 'configure-managed',
+      },
+      {
+        text: 'Require forceRemoteSettingsRefresh where stale policy is unacceptable. Startup then fails if freshness cannot be confirmed. Server delivery needs an initial fetch; device policy can cover first sign-in.',
+        sourceId: 'refresh',
       },
     ],
     developerActions: [
+      {
+        text: 'Assisted permissions are GA in CLI, the app and VS Code with the Copilot harness. A model can pass requests it classifies as clearly safe. Do not equate that decision with human review.',
+        sourceId: 'assisted',
+      },
       {
         text: 'Treat each managed ask prompt as a new decision. Check the full command, path, and destination.',
         sourceId: 'managed-settings',
@@ -721,23 +1038,25 @@ export const modules: Module[] = [
       },
     ],
     validation: [
+      'Check Copilot settings validation on the Agents tab for server-managed configuration errors. Verify effective settings on a pilot client even if no issues appear.',
       'Confirm a deny rule blocks the operation even when another source allows it.',
       'Confirm managed ask prompts again on the next matching operation.',
-      'Confirm unmatched supported operations require approval when managed rules are present.',
+      'Check an unmatched supported operation with managed rules in place. Verify the selected permission mode and any assisted decision.',
     ],
     limitations: [
       'Domain rules understand origins, not repository ownership or business intent.',
-      'Granular permission rules do not apply to Copilot cloud agent in the same way as Agent Host clients.',
+      'Managed deny, ask and allow rules apply in cloud sandboxes, not to Copilot sessions on Actions. The defaultMode key is local to the supported clients shown here.',
+      'Permission rules cover recognized operations. A permitted command can run other code, so retain runtime and repository controls.',
     ],
-    sourceIds: ['managed-settings', 'configure-managed', 'managed-permissions-ga'],
+    sourceIds: ['managed-settings', 'configure-managed', 'managed-permissions-ga', 'vscode-harness', 'refresh', 'assisted'],
     examples: [
       {
         id: 'managed-settings-baseline',
-        title: 'High-assurance managed settings baseline',
+        title: 'Restrictive local managed settings example',
         language: 'json',
         code: managedSettings,
         note:
-          'Replace absolute paths and approved endpoints. Sandbox keys currently apply to Copilot CLI and include preview or experimental behavior.',
+          'Replace example paths and endpoints. Managed path lists constrain user grants rather than granting access. Check client versions before rollout: the sandbox key blocks older clients. This policy blocks outbound sandbox traffic and requires policy refresh at startup.',
       },
     ],
   },
@@ -748,26 +1067,26 @@ export const modules: Module[] = [
     summary: 'Reduce what generated commands can read, change, and reach.',
     risk:
       'Without isolation, shell commands inherit the developer account, filesystem, network, keychain, and toolchain credentials.',
-    surfaces: ['cli', 'app', 'cloud'],
+    surfaces: ['cli', 'app', 'vscode', 'cloud'],
     strengths: ['hard-boundary', 'conditional'],
     adminActions: [
       {
-        text: 'For Copilot CLI, require sandboxing, fail if it is unavailable, disable bypass, and sandbox local MCP and LSP servers.',
-        sourceId: 'sandbox-config',
+        text: 'For local CLI, app and VS Code Agent Host sessions, pair sandbox.enabled with failIfUnavailable, set allowBypass to false and require isolation for local MCP and language servers.',
+        sourceId: 'managed-settings',
       },
       {
-        text: 'Disable inherited Git and gh authentication unless the controlled workflow explicitly needs it.',
-        sourceId: 'sandbox-config',
+        text: 'Set sandbox.auth.git and sandbox.auth.gh to false to prevent token injection for Git HTTPS and gh. Separately restrict developer caches, registry credentials and keychain access.',
+        sourceId: 'managed-settings',
       },
       {
-        text: 'For cloud agent, use GitHub-hosted runners or ephemeral self-hosted runners with external log retention.',
-        sourceId: 'cloud-risks',
+        text: 'For Actions-based sessions, prefer GitHub-hosted runners or use ephemeral self-hosted runners. Local sandbox policies do not configure cloud runtimes.',
+        sourceId: 'cloud-guardrails',
       },
     ],
     developerActions: [
       {
-        text: 'Grant only the workspace paths and domains needed for the task.',
-        sourceId: 'sandbox-config',
+        text: 'In CLI, use /sandbox enable and /sandbox status. In the app, check the active local session, not just the repository default. Limit grants to the workspace and required destinations.',
+        sourceId: 'sandbox-usage',
       },
       {
         text: 'Keep keychain, SSH, cloud CLI, registry, and shared dev-tool access disabled by default.',
@@ -776,15 +1095,15 @@ export const modules: Module[] = [
     ],
     validation: [
       'Attempt to read a denied path and connect to a denied domain.',
-      'Stop or break the sandbox backend and confirm failIfUnavailable blocks execution.',
-      'Confirm each cloud-agent job starts without state from a prior job.',
+      'On a test host without a supported backend, confirm the mandatory policy blocks execution.',
+      'For ephemeral Actions runners, verify that each job starts clean. Check the state of a resumed cloud sandbox separately.',
     ],
     limitations: [
-      'Local sandboxing is preview or experimental and uses OS-level containment, not a separate VM.',
-      'Windows local sandboxing currently requires a Windows Insiders build.',
-      'A proxy is not always a complete egress boundary because some applications can ignore it.',
+      'Local sandboxing is GA and uses OS controls, not a separate VM. In VS Code, select Copilot under Session Target and verify Agent Host’s built-in sandbox separately. Choosing the Copilot harness does not enable sandboxing or isolate every terminal.',
+      'Check OS prerequisites, including supported Windows 11 updates and Linux sandbox tools. Windows learning mode set to allow records rather than blocks restricted filesystem and process access.',
+      'In CLI on Windows, proxy rules depend on applications honoring the proxy. Remote MCP servers run outside local isolation.',
     ],
-    sourceIds: ['sandbox-concepts', 'sandbox-config', 'managed-settings'],
+    sourceIds: ['sandbox-concepts', 'sandbox-usage', 'sandbox-config', 'sandbox-ga', 'managed-settings', 'vscode-harness', 'cloud-guardrails'],
   },
   {
     id: 'tools',
@@ -797,15 +1116,23 @@ export const modules: Module[] = [
     strengths: ['hard-boundary', 'conditional', 'guidance'],
     adminActions: [
       {
-        text: 'Allowlist remote MCP URLs or exact local server commands and block known-unapproved servers.',
+        text: 'Match approved MCP servers by URL or exact command. Include connector URLs in your review. Deny rules take precedence over allows.',
         sourceId: 'mcp-allowlist',
       },
       {
-        text: 'Restrict plugin marketplaces and protect enterprise custom agents and plugin sources.',
-        sourceId: 'governing-agents',
+        text: 'Review plugin defaults before trusting a repository. Repository defaults and enterprise plugin controls are GA for CLI, the app and VS Code. Require or block plugins centrally.',
+        sourceId: 'plugin-controls',
       },
       {
-        text: 'Install machine-wide policy hooks for Copilot CLI when tool payload checks add value.',
+        text: 'Use strictPluginOnlyCustomization to restrict standalone skills, agents, hooks, MCP servers or executable extensions. Pair it with strictKnownMarketplaces to limit plugin sources.',
+        sourceId: 'plugin-only',
+      },
+      {
+        text: 'Set features.browserUse or features.computerUse to false where supported to prevent local enablement. Check the comparison before relying on either setting.',
+        sourceId: 'managed-settings',
+      },
+      {
+        text: 'CLI policy hooks run on the host outside the sandbox. Use administrator-owned scripts, never code from the workspace.',
         sourceId: 'hooks',
       },
     ],
@@ -817,22 +1144,37 @@ export const modules: Module[] = [
       {
         text: 'Pin package versions for local MCP servers and review their source, network behavior, and authentication.',
       },
+      {
+        text: 'Browser use (public preview) can interact with web apps. Use a dedicated browser context and review which accounts are signed in before granting access.',
+        sourceId: 'browser',
+      },
+      {
+        text: 'For local computer use (public preview), review saved app approvals. An Always allow choice in CLI also applies to the Copilot app on the same computer.',
+        sourceId: 'local-desktop',
+      },
+      {
+        text: 'MCP Apps in the Copilot app (public preview) can display interactive forms from connected servers. Check the destination before submitting data.',
+        sourceId: 'mcp-apps',
+      },
     ],
     validation: [
-      'Confirm an unlisted MCP server cannot start on each supported local client.',
-      'Feed synthetic payloads into preToolUse hooks and verify allow and deny decisions.',
-      'Test hook timeout behavior and confirm another hard control still protects the destination.',
+      'Check a third-party server against the configured lists. Review custom agent profiles separately in cloud sandboxes.',
+      'On CLI, use allowManagedHooksOnly when only managed hooks and hooks from required plugins should run. Check that an optional plugin cannot supply hooks.',
+      'Use synthetic preToolUse inputs to verify explicit denial, normal permission flow, command failure and timeout behavior.',
     ],
     limitations: [
-      'Built-in first-party Copilot MCP servers are exempt from managed MCP deny lists.',
-      'Policy hooks are Copilot CLI only. Cloud agent uses repository hooks.',
-      'Hook timeouts fail open, and hooks cannot inspect opaque network traffic inside arbitrary code.',
+      'First-party servers such as the built-in GitHub MCP server are exempt from managed deny lists. CLI still honors the account MCP policy.',
+      'Cloud sandbox MCP lists cover user and repository settings, not servers in repository custom agent profiles. Actions sessions do not support these lists.',
+      'Machine-wide policy hooks are CLI only. Non-timeout command preToolUse errors deny the call. Timeouts and HTTP hook failures return to normal permission checks.',
     ],
     sourceIds: [
       'managed-settings',
       'hooks',
-      'cloud-resources',
-      'governing-agents',
+      'plugin-controls',
+      'plugin-only',
+      'browser',
+      'local-desktop',
+      'mcp-apps',
       'mcp-allowlist',
       'mcp-cli',
     ],
@@ -843,7 +1185,7 @@ export const modules: Module[] = [
         language: 'json',
         code: policyHookConfig,
         note:
-          'Place policy JSON under /etc/github-copilot/policy.d on macOS or Linux, or use the documented Windows policy locations.',
+          'On macOS or Linux, place root-owned JSON under /etc/github-copilot/policy.d without group or world write access. On Windows, use the documented policy locations and supply your own PowerShell script.',
       },
       {
         id: 'posix-policy-hook',
@@ -851,45 +1193,57 @@ export const modules: Module[] = [
         language: 'bash',
         code: policyHook,
         note:
-          'This sample handles visible shell payloads only. Keep the timeout short and rely on scoped credentials for the real authorization boundary.',
+          'This Bash sample requires jq and checks visible shell text only. An empty object leaves normal permission checks in place. Use scoped credentials for authorization.',
       },
     ],
   },
   {
     id: 'cloud-agent',
     step: 7,
-    title: 'Secure Copilot cloud agent',
-    summary: 'Use the controls native to the ephemeral GitHub Actions execution path.',
+    title: 'Secure Copilot in the cloud',
+    summary: 'Check where the task runs. A cloud sandbox and a GitHub Actions runner have different policies, secrets and setup paths.',
     risk:
-      'Cloud jobs can install dependencies, call MCP servers, use Agents secrets, and propose workflow changes at machine speed.',
+      'Cloud tasks can run dependency scripts, use Agents secrets and reach connected services. A resumed sandbox can contain work from an earlier session.',
     surfaces: ['cloud'],
     strengths: ['hard-boundary', 'approval-gate', 'conditional'],
     adminActions: [
       {
-        text: 'Keep the cloud-agent firewall enabled and manage its allowlist at organization level.',
+        text: 'Keep the firewall enabled under Internet access. Review the recommended allowlist and repository overrides. Configure Copilot code review separately.',
         sourceId: 'cloud-firewall',
       },
       {
-        text: 'Keep workflow execution blocked until someone with write access approves the agent-authored branch.',
+        text: 'Retain the default workflow approval gate for cloud-agent pull requests. Repository admins can allow automatic runs, so verify the effective setting.',
         sourceId: 'cloud-guardrails',
       },
       {
-        text: 'Preserve the independent review protections that prevent Copilot and the requesting user from approving the resulting pull request.',
-        sourceId: 'cloud-guardrails',
+        text: 'For Copilot Automations, limit triggers, tools and writable resources. GitHub tools are scoped to the automation repository; MCP tools can reach whatever their credentials allow.',
+        sourceId: 'automations',
       },
       {
-        text: 'Use Agents secrets only for values the agent must access and keep ordinary Actions secrets separate.',
-        sourceId: 'cloud-resources',
+        text: 'Limit Agents secrets to the repositories that need them. Both runtimes receive secrets, but only Actions receives Agents variables. Reserve COPILOT_MCP_ values for referenced MCP servers.',
+        sourceId: 'cloud-secrets',
       },
       {
-        text: 'Choose GitHub-hosted runners or enforce ephemeral self-hosted runner lifecycle and network controls.',
-        sourceId: 'cloud-risks',
+        text: 'Cloud sandboxes support file transfers, terminals, forwarded ports and private connectivity through Tailscale (GA). Restrict reachable services and review what crosses the sandbox boundary.',
+        sourceId: 'cloud-access',
       },
     ],
     developerActions: [
       {
-        text: 'Keep copilot-setup-steps.yml deterministic, least-privilege, and locked to reviewed dependencies.',
-        sourceId: 'cloud-guardrails',
+        text: 'Where you can choose, the cloud sandbox is the default. Issue assignment and @Copilot mentions on pull requests use Actions. Check the runtime before assuming a policy applies.',
+        sourceId: 'managed-settings',
+      },
+      {
+        text: 'Treat a shared automation link as a snapshot. Recheck the copied prompt, triggers and tools in the destination repository, especially branch switching and artifact writes.',
+        sourceId: 'automation-sharing',
+      },
+      {
+        text: 'Use copilot-setup-steps.yml only for Actions sessions. Keep it least-privilege. If a step fails, Copilot skips the remaining steps and starts work with partial setup.',
+        sourceId: 'cloud-setup',
+      },
+      {
+        text: 'Computer use in cloud sandboxes can interact with a desktop and browser. Check screenshots and recordings for sensitive information before sharing.',
+        sourceId: 'cloud-desktop',
       },
       {
         text: 'Treat issue text, pull request comments, MCP results, and fetched pages as untrusted input that can contain prompt injection.',
@@ -901,18 +1255,20 @@ export const modules: Module[] = [
       },
     ],
     validation: [
-      'Confirm a user without write access cannot trigger the agent and their comments are not presented to it.',
-      'Confirm a non-allowlisted Bash destination is blocked.',
-      'Confirm MCP and setup-step traffic are tested separately because the firewall does not cover them.',
-      'Confirm agent-authored workflows wait for human approval.',
-      'Confirm Copilot cannot mark its pull request ready, approve it, or merge it, and the requesting user cannot approve it.',
+      'Check write access for direct agent requests. For event automations, verify the default exclusion of events from users without write access has not been relaxed.',
+      'Check an unlisted test destination from Bash. Review network access for MCP servers and setup steps independently.',
+      'On a draft agent PR, verify the workflow gate, author attribution and independent approval requirements before running checks.',
     ],
     limitations: [
-      'The cloud-agent firewall does not apply to MCP servers or environment setup steps.',
+      'The firewall covers agent Bash processes and, in cloud sandboxes, built-in Playwright MCP and its browser. It does not directly cover other MCP servers, Playwright replacements or setup steps.',
       'The setup workflow GITHUB_TOKEN policy is separate from the token used by the agent session.',
-      'Prompt injection cannot be eliminated through instructions or content exclusions alone. Limit tools, credentials, destinations, and merge authority.',
+      'The cloud agent cannot mark its own draft PR ready, approve it or merge it. The person who requested the PR cannot approve it either. Copilot code review is a separate role.',
+      'Personal automations act as their creator. Shared automations act as Copilot. When approvals are required, unattributed Copilot PRs need one extra by default in rulesets and always under branch protection.',
     ],
-    sourceIds: ['cloud-guardrails', 'cloud-risks', 'cloud-resources', 'cloud-firewall'],
+    sourceIds: [
+      'cloud-guardrails', 'cloud-risks', 'cloud-secrets', 'cloud-firewall',
+      'automations', 'automation-sharing', 'cloud-access', 'cloud-setup', 'cloud-desktop', 'managed-settings',
+    ],
     examples: [
       {
         id: 'setup-workflow',
@@ -920,7 +1276,7 @@ export const modules: Module[] = [
         language: 'yaml',
         code: cloudChecklist,
         note:
-          'Protect this file with CODEOWNERS and rulesets. Pin actions to reviewed commit SHAs in production.',
+          'For Actions only. Protect .github/workflows/copilot-setup-steps.yml with required code-owner review. Check the pinned action revisions and lockfile before use.',
       },
     ],
   },
@@ -935,7 +1291,7 @@ export const modules: Module[] = [
     strengths: ['hard-boundary', 'approval-gate', 'detective'],
     adminActions: [
       {
-        text: 'Require independent pull request review, status checks, and code-owner approval for high-risk paths.',
+        text: 'Require independent review and status checks. For sensitive paths, require code-owner approval; a CODEOWNERS file alone only requests reviews.',
         sourceId: 'code-owners',
       },
       {
@@ -943,7 +1299,24 @@ export const modules: Module[] = [
         sourceId: 'code-owners',
       },
       {
-        text: 'Require dependency review, code scanning, secret scanning, and applicable test workflows.',
+        text: 'Require checks on the final revision and dismiss stale approvals or require approval of the latest reviewable push. Review ruleset bypass permissions.',
+        sourceId: 'rulesets',
+      },
+      {
+        text: 'Review repository and organization pull request policies. They can automatically enroll eligible PRs in cloud Agent Merge and choose which fixes it can make, including responses to human or Copilot reviews and code scanning alerts.',
+        sourceId: 'agent-merge-policies',
+      },
+      {
+        text: 'Copilot code review approvals are GA and off by default. If enabled, an approval can count toward the required total. Limit eligible paths and keep a separate human gate for sensitive changes.',
+        sourceId: 'approvals',
+      },
+      {
+        text: 'Use Actions execution protections to restrict which actors and events can start privileged workflows, down to individual workflow files.',
+        sourceId: 'execution-protections',
+      },
+      {
+        text: 'For workflows enrolled in Actions dependency locking, review .github/workflows/actions.lock alongside workflow edits. It records exact commits for actions and transitive dependencies.',
+        sourceId: 'workflow-locks',
       },
     ],
     developerActions: [
@@ -952,12 +1325,25 @@ export const modules: Module[] = [
         sourceId: 'review-pr-changes',
       },
       {
-        text: 'Do not treat Copilot code review as a replacement for an accountable human approver.',
+        text: 'Check the PR timeline for Agent Merge fixes, including failed workflows and merge conflicts. Review the latest diff and CI results. Enabling Agent Merge in the cloud does not enable auto-merge or waive repository requirements.',
+        sourceId: 'agent-merge',
+      },
+      {
+        text: 'For GitHub Agentic Workflows (GA), review both the Markdown instructions and compiled Actions YAML. Check runner selection, permissions and write outputs independently of the prompt.',
+        sourceId: 'agentic-workflows',
+      },
+      {
+        text: 'Check which Copilot code review scans are enabled. Secret Protection AI Scan, dependency vulnerabilities and license compliance are GA. Review findings separately from required security checks.',
+        sourceId: 'review-scans',
+      },
+      {
+        text: 'On-demand secret scanning is an opt-in public preview in Copilot CLI, the Copilot app and VS Code Chat (1.149, Copilot harness). GitHub plans GA and default scanning for requested security reviews on January 29, 2027. It checks the changes under review, not repository history.',
+        sourceId: 'on-demand',
       },
     ],
     validation: [
       'Open a test pull request that changes a protected agent configuration file and confirm code-owner review is required.',
-      'Introduce a controlled vulnerable dependency and confirm required checks block the merge.',
+      'Push a harmless change to a test PR after approval. Check which approvals remain and verify that a failing required check prevents merge.',
     ],
     limitations: [
       'Instructions improve behavior but can be ignored or misinterpreted. Repository enforcement decides what can merge.',
@@ -967,6 +1353,8 @@ export const modules: Module[] = [
       'governing-agents',
       'code-owners',
       'review-pr-changes',
+      'rulesets', 'approvals', 'execution-protections', 'workflow-locks',
+      'agent-merge', 'agent-merge-policies', 'agentic-workflows', 'review-scans', 'on-demand-preview', 'on-demand',
     ],
   },
   {
@@ -980,16 +1368,16 @@ export const modules: Module[] = [
     strengths: ['detective', 'guidance'],
     adminActions: [
       {
-        text: 'Monitor agent audit events and correlate repository activity with agent_session_id.',
-        sourceId: 'monitoring',
+        text: 'Look for actor_is_agent and correlate events using agent_session_id when present. The session ID only appears on events resulting from a session.',
+        sourceId: 'agent-audit',
       },
       {
-        text: 'Use OpenTelemetry on supported clients with content capture disabled unless approved.',
+        text: 'In CLI, the app and VS Code Agent Host, keep OpenTelemetry capture off unless needed. Identity can include the Copilot account, OS account and machine name without recording prompts.',
         sourceId: 'otel',
       },
       {
-        text: 'Alert on policy changes, MCP changes, high-risk file edits, unusual session volume, and ruleset bypass.',
-        sourceId: 'agent-audit',
+        text: 'Review telemetry.capture for identity, prompts, responses, tool arguments, tool output and policy detail. Explicit class settings override captureContent. lockCaptureContent does not govern identity.',
+        sourceId: 'managed-settings',
       },
     ],
     developerActions: [
@@ -998,18 +1386,22 @@ export const modules: Module[] = [
         sourceId: 'monitoring',
       },
       {
+        text: 'Review proposed prompt changes from self-improving automations before accepting them. Compare the new instructions with the original task and permitted tools.',
+        sourceId: 'automation-feedback',
+      },
+      {
         text: 'Report repeated approval prompts and false denials so policies can be narrowed without bypassing them.',
       },
     ],
     validation: [
       'Trigger a test session and trace its session, commit, and pull request events.',
-      'Confirm telemetry excludes prompts, responses, code, and tool arguments by default.',
+      'Inspect a synthetic trace at the collector. Confirm that only approved capture classes are present and review retention and access.',
     ],
     limitations: [
       'Audit events do not provide a complete step-by-step transcript.',
-      'Some streaming capabilities are preview-only or limited to specific enterprise deployment models.',
+      'Streaming Copilot agent session events from the audit log is in public preview for Enterprise Managed Users on GitHub.com or Enterprise Cloud with data residency. Destinations include Microsoft Agent 365.',
     ],
-    sourceIds: ['monitoring', 'agent-audit', 'otel', 'governing-agents'],
+    sourceIds: ['monitoring', 'agent-audit', 'otel', 'managed-settings', 'governing-agents', 'automation-feedback'],
   },
 ]
 
@@ -1020,15 +1412,15 @@ export const maturityChecks = [
   },
   {
     id: 'context',
-    label: 'Sensitive content is excluded, and untrusted external context is treated as data rather than policy.',
+    label: 'We limit sensitive file access independently of exclusions and treat external context as untrusted data.',
   },
   {
     id: 'identity',
-    label: 'Agents use short-lived, dedicated credentials instead of developer credentials.',
+    label: 'We know which identity each tool uses and limit credentials to the required resources and operations.',
   },
   {
     id: 'permissions',
-    label: 'Managed deny, ask, and allow rules block bypass modes where supported.',
+    label: 'We verify permission rules and set bypass and assisted modes separately where supported.',
   },
   {
     id: 'sandbox',
@@ -1036,15 +1428,15 @@ export const maturityChecks = [
   },
   {
     id: 'tools',
-    label: 'MCP servers, plugins, hooks, and setup files are reviewed and protected.',
+    label: 'We review MCP servers, plugin sources, hooks, automations and setup files before use.',
   },
   {
     id: 'review',
-    label: 'Agent-authored changes pass independent review and required security checks.',
+    label: 'The final revision passes required checks and independent review, including after automated fixes.',
   },
   {
     id: 'audit',
-    label: 'Agent sessions and policy changes are visible in audit and monitoring systems.',
+    label: 'We can trace agent activity and verify which telemetry fields we collect.',
   },
   {
     id: 'testing',

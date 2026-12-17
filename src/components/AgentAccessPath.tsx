@@ -9,6 +9,8 @@ import {
   WorkflowIcon,
 } from '@primer/octicons-react'
 import {
+  environments,
+  getLayerStatus,
   riskScenarios,
   securityLayers,
   type LayerId,
@@ -40,38 +42,24 @@ export function AgentAccessPath({
   const scenario =
     riskScenarios.find((candidate) => candidate.id === scenarioId) ??
     riskScenarios[0]
-  const selectedSurface = surface === 'all' ? 'cli' : surface
-
-  const getStatus = (layerId: LayerId) => {
-    const layer = securityLayers.find((item) => item.id === layerId)
-    if (scenario.gaps[selectedSurface]?.includes(layerId)) {
-      return 'gap'
-    }
-    if (!layer?.surfaces.includes(selectedSurface)) {
-      return 'not-applicable'
-    }
-    if (scenario.primary.includes(layerId)) {
-      return 'primary'
-    }
-    if (scenario.supporting.includes(layerId)) {
-      return 'supporting'
-    }
-    return 'baseline'
-  }
-
-  const visibleStatuses = new Set(
-    securityLayers.map((layer) => getStatus(layer.id)),
-  )
+  const selected = environments
+    .filter((environment) => surface === 'all' || environment.surface === surface)
+    .map(({ id }) => id)
+  const layers = securityLayers.map((layer) => ({
+    ...layer,
+    status: getLayerStatus(scenario, layer.id, selected),
+  }))
+  const visibleStatuses = new Set(layers.map(({ status }) => status))
 
   return (
     <section className="access-path" aria-labelledby="access-path-title">
       <div className="section-heading">
         <div>
-          <h2 id="access-path-title">See which layer stops the action</h2>
+          <h2 id="access-path-title">Which controls address the risk?</h2>
         </div>
         <p>
-          Select a scenario. The path highlights primary controls, supporting
-          controls, and surface-specific gaps.
+          Select a scenario to see the main safeguards and supporting checks.
+          “Varies” means support or the isolation mechanism differs across the selected environments.
         </p>
       </div>
 
@@ -94,15 +82,18 @@ export function AgentAccessPath({
       </div>
 
       <ol className="pathway">
-        {securityLayers.map((layer) => {
+        {layers.map((layer) => {
           const Icon = icons[layer.id]
-          const status = getStatus(layer.id)
+          const { status } = layer
           const statusLabel = {
             primary: 'Primary',
             supporting: 'Supporting',
-            gap: 'Coverage gap',
+            varies: 'Varies',
+            unsupported: 'Not supported',
+            inapplicable: 'Not applicable',
+            undocumented: 'Not documented',
+            limited: 'Limited',
             baseline: 'Baseline',
-            'not-applicable': 'Not applicable',
           }[status]
 
           return (
@@ -127,8 +118,8 @@ export function AgentAccessPath({
         {visibleStatuses.has('supporting') && (
           <span><i className="legend-dot legend-dot--supporting" />Supporting control</span>
         )}
-        {visibleStatuses.has('gap') && (
-          <span><i className="legend-dot legend-dot--gap" />Coverage gap</span>
+        {visibleStatuses.has('varies') && (
+          <a href="#comparison"><i className="legend-dot legend-dot--varies" />Compare environments</a>
         )}
       </div>
     </section>

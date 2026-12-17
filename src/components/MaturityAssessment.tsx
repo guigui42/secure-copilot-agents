@@ -16,15 +16,15 @@ export function MaturityAssessment() {
     }
     if (score <= 5) {
       return {
-        label: 'Controlled',
+        label: 'Partial coverage',
         description:
-          'Your main boundaries exist. Close surface-specific gaps and automate validation.',
+          'Compare the controls you selected with the environments your team uses.',
       }
     }
     return {
-      label: 'High-assurance',
+      label: 'Verify coverage',
       description:
-        'Your layered controls cover prevention, approval, repository enforcement, and response.',
+        'A high count does not prove isolation or independent review. Check each control against a real workflow.',
     }
   }, [selected])
 
@@ -42,8 +42,8 @@ export function MaturityAssessment() {
         <ChecklistIcon />
         <h2 id="assessment-title">How many layers are active?</h2>
         <p>
-          This checklist runs only in your browser. It does not send or store
-          assessment data.
+          This self-assessment does not inspect your configuration. Your
+          selections stay in memory and are not sent or saved.
         </p>
       </div>
 

@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
+import { verifiedDate } from '../src/content'
 
 interface HydroPayload {
   page_views?: Array<{
@@ -41,11 +42,22 @@ test('supports the guided surface workflow', async ({ page }) => {
   await page.getByLabel('Copilot surface').selectOption('cloud')
 
   await expect(
-    page.getByRole('heading', { name: 'Secure Copilot cloud agent' }),
+    page.getByRole('heading', { name: 'Secure Copilot in the cloud' }),
   ).toBeVisible()
   await expect(
     page.getByRole('heading', { name: 'Set enterprise permissions' }),
-  ).toHaveCount(0)
+  ).toBeVisible()
+  const table = page.getByRole('table', { name: /compare controls/i })
+  await expect(table.getByRole('columnheader')).toHaveCount(6)
+  await expect(table.getByRole('columnheader', { name: /cloud.*selected/i })).toHaveCount(2)
+  const scroll = page.getByRole('region', { name: /control comparison,/i })
+  await scroll.scrollIntoViewIfNeeded()
+  await scroll.focus()
+  await expect(scroll).toBeFocused()
+  await expect(table.getByRole('columnheader', { name: /cloud sandbox/i })).toBeInViewport()
+  await page.getByLabel('Copilot surface').selectOption('cli')
+  await expect(table.getByRole('columnheader', { name: /local cli/i })).toBeInViewport()
+  await expect(page.getByRole('link', { name: /secure copilot in the cloud/i })).toHaveCount(0)
 
   await page.getByRole('button', { name: 'Untrusted instructions' }).click()
   await expect(
@@ -82,7 +94,9 @@ test('publishes complete search and sharing metadata', async ({ page, request })
   expect(JSON.parse(structuredData ?? '{}')).toMatchObject({
     '@context': 'https://schema.org',
     '@type': 'WebSite',
+    dateModified: verifiedDate,
   })
+  await expect(page.getByText(`Verified against GitHub Docs and Changelog on ${verifiedDate}`)).toBeVisible()
 
   const robots = await request.get('./robots.txt')
   expect(robots.ok()).toBe(true)
@@ -92,7 +106,9 @@ test('publishes complete search and sharing metadata', async ({ page, request })
 
   const sitemap = await request.get('./sitemap.xml')
   expect(sitemap.ok()).toBe(true)
-  expect(await sitemap.text()).toContain(
+  const xml = await sitemap.text()
+  expect(xml).toContain(`<lastmod>${verifiedDate}</lastmod>`)
+  expect(xml).toContain(
     '<loc>https://guigui42.github.io/secure-copilot-agents/</loc>',
   )
 })
@@ -111,15 +127,18 @@ test('has no detectable WCAG A or AA violations', async ({ page }) => {
   ).toEqual([])
 })
 
-test('fits the selected viewport without horizontal overflow', async ({ page }) => {
+test('keeps horizontal scrolling inside the comparison', async ({ page, isMobile }) => {
   await interceptAnalytics(page)
   await page.goto('./')
 
-  const hasOverflow = await page.evaluate(
-    () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
-  )
-
-  expect(hasOverflow).toBe(false)
+  await expect(page.getByRole('table')).toBeVisible()
+  for (const width of isMobile ? [320, 375, 412] : [768, 900, 1280]) {
+    await page.setViewportSize({ width, height: 850 })
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    )
+    expect(overflow, `Page overflow at ${width}px`).toBe(0)
+  }
 })
 
 test('publishes one page view and batches controlled interactions', async ({

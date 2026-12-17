@@ -7,14 +7,21 @@ GitHub Copilot coding agents.
 
 ## What it covers
 
-- Dedicated GitHub App identities and governed fine-grained PAT fallbacks.
-- Enterprise managed permissions for Copilot CLI, the Copilot app, and VS Code
-  sessions using Agent Host.
-- Local sandboxing, ephemeral cloud runners, and credential isolation.
+- Scoped GitHub App identities, Copilot SDK service authentication and
+  fine-grained PAT policies.
+- Managed and assisted permissions, policy refresh and local sandboxing.
 - Content exclusions and untrusted-context or prompt-injection boundaries.
-- MCP server, plugin, and hook governance.
-- Cloud-agent firewall, Agents secrets, workflow approvals, and setup files.
-- Rulesets, CODEOWNERS, security checks, audit events, and OpenTelemetry.
+- MCP servers, connectors, plugin sources, hooks and browser access.
+- Cloud firewalls, Agents secrets, automation triggers and Actions setup.
+- Rulesets, Agent Merge, code review approvals, security scans and audit evidence.
+
+The [control comparison](https://guigui42.github.io/secure-copilot-agents/#comparison)
+keeps local CLI, the Copilot app, VS Code Agent Host, cloud sandboxes and GitHub
+Actions side by side. The VS Code column covers the Copilot harness, not the
+[deprecated Local harness](https://blog.github.com/changelog/2026-11-16-vs-code-retires-the-local-harness-in-february-2027/).
+Choosing Cloud highlights both cloud environments. “Varies” means support or
+the isolation mechanism differs across the selected environments. See
+[managed settings by client](https://docs.github.com/en/enterprise-cloud@latest/copilot/reference/enterprise-administrators/enterprise-managed-settings#client-support-by-key).
 
 The guide distinguishes hard security boundaries from approval gates,
 conditional enforcement, behavioral guidance, and detective controls. Preview
@@ -80,8 +87,8 @@ updates.
 
 When a GitHub feature changes:
 
-1. Update the applicable content and limitation text in `src/content.ts`.
-2. Update the visible verification date.
+1. Update the applicable module, comparison rows and scenarios in `src/content.ts`.
+2. Synchronize `verifiedDate`, `dateModified` in `index.html` and `lastmod` in `public/sitemap.xml`.
 3. Add or replace the public source.
 4. Run `bun run check`.
 
